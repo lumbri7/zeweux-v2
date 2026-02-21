@@ -1,0 +1,373 @@
+//////////////////////////////////////////////////////
+// PRISMA SETUP
+//////////////////////////////////////////////////////
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+//////////////////////////////////////////////////////
+// ENUMS
+//////////////////////////////////////////////////////
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  SHIPPED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  RETURN_REQUESTED
+  RETURNED
+  REFUNDED
+}
+
+enum PaymentMode {
+  COD
+  PREPAID
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+//////////////////////////////////////////////////////
+// USER (CUSTOMER)
+//////////////////////////////////////////////////////
+
+model User {
+  id             String   @id @default(cuid())
+  customerId     String   @unique
+
+  name           String?
+  email          String?  @unique
+  phone          String?  @unique
+  password       String?  // null for Google users
+  googleId       String?  @unique
+
+  emailVerified  Boolean  @default(false)
+
+  otpHash        String?
+  otpExpiry      DateTime?
+
+  isGuest        Boolean  @default(false)
+  lastLoginAt    DateTime?
+
+  addresses      Address[]
+  orders         Order[]
+  reviews        Review[]
+  wishlistItems  Wishlist[]
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([email])
+  @@index([customerId])
+}
+
+//////////////////////////////////////////////////////
+// ADDRESS
+//////////////////////////////////////////////////////
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String
+
+  fullName  String
+  phone     String
+  address1  String
+  address2  String?
+  city      String
+  state     String
+  pincode   String
+  country   String   @default("India")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// ADMIN
+//////////////////////////////////////////////////////
+
+model Admin {
+  id            String            @id @default(cuid())
+  email         String            @unique
+  password      String
+  role          AdminRole
+  isActive      Boolean           @default(true)
+  emailVerified Boolean           @default(false)
+  
+  otpHash       String?
+  otpExpiry     DateTime?
+
+  permissions    AdminPermission[]
+
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+}
+
+model AdminPermission {
+  id        String   @id @default(cuid())
+  adminId   String
+  key       String
+  allowed   Boolean  @default(false)
+
+  admin     Admin    @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// CATEGORY
+//////////////////////////////////////////////////////
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  image       String?
+  isActive    Boolean  @default(true)
+
+  products    Product[]
+  subCategories SubCategory[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model SubCategory {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String
+  description String?
+  image       String?
+  isActive    Boolean  @default(true)
+
+  categoryId  String
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  products    Product[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([categoryId, slug])
+}
+
+//////////////////////////////////////////////////////
+// PRODUCT
+//////////////////////////////////////////////////////
+
+model Product {
+  id              String   @id @default(cuid())
+  sku             String   @unique
+  name            String
+  description     String
+  status          String   @default("active") // 'active' or 'inactive'
+
+  costPrice       Int
+  sellingPrice    Int
+  originalPrice   Int?
+  discountPercent Int?
+
+  stock           Int?
+  sizes            Json
+  colors           Json
+  images           Json
+
+  isPOD           Boolean @default(false)
+  gsm             Int?
+  baseFabric      String?
+
+  categoryId      String?
+  category        Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  
+  subCategoryId    String?
+  subCategory     SubCategory? @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+
+  orderItems      OrderItem[]
+  reviews         Review[]
+  wishlistItems   Wishlist[]
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([sellingPrice])
+  @@index([status])
+}
+
+//////////////////////////////////////////////////////
+// ORDER
+//////////////////////////////////////////////////////
+
+model Order {
+  id              String      @id @default(cuid())
+  orderId         String      @unique
+  userId          String?
+  status          OrderStatus @default(PENDING)
+  paymentMode     PaymentMode
+  totalAmount     Int
+
+  addressSnapshot Json
+
+  items           OrderItem[]
+  payment         Payment?
+  user            User?       @relation(fields: [userId], references: [id])
+
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+//////////////////////////////////////////////////////
+// ORDER ITEM
+//////////////////////////////////////////////////////
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  productId String
+
+  quantity  Int
+  size      String?
+  color     String?
+  podConfig Json?
+
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([orderId, productId, size, color])
+}
+
+//////////////////////////////////////////////////////
+// PAYMENT (RAZORPAY)
+//////////////////////////////////////////////////////
+
+model Payment {
+  id                   String   @id @default(cuid())
+  orderId              String   @unique
+
+  razorpayOrderId      String?
+  razorpayPaymentId    String?
+  razorpaySignature    String?
+
+  amount               Int
+  status               String   // PENDING, SUCCESS, FAILED, REFUNDED
+
+  order                Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// REVIEW
+//////////////////////////////////////////////////////
+
+model Review {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+
+  rating    Int
+  comment   String
+
+  user      User    @relation(fields: [userId], references: [id])
+  product   Product @relation(fields: [productId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+}
+
+//////////////////////////////////////////////////////
+// COUPON
+//////////////////////////////////////////////////////
+
+model Coupon {
+  id              String        @id @default(cuid())
+  code            String        @unique
+  discountType    DiscountType
+  discountValue   Int
+
+  minOrderValue   Int?
+  maxDiscount     Int?
+
+  usageLimit      Int?
+  usageCount      Int           @default(0)
+  userUsageLimit  Int?
+
+  isActive        Boolean       @default(true)
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// CMS
+//////////////////////////////////////////////////////
+
+model CMSContent {
+  id        String   @id @default(cuid())
+  type      String
+  data      Json
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// POD PRICING
+//////////////////////////////////////////////////////
+
+model PODPricing {
+  id            String   @id @default(cuid())
+
+  gsmPricing    Json
+  printPricing  Json
+  shippingFee   Int
+  packagingFee  Int
+
+  isActive      Boolean  @default(true)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+
+model Wishlist {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+}
